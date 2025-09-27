@@ -1,0 +1,18 @@
+library(stringr)
+library(dplyr)
+library(tidyr)
+library(lubridate)
+library(openxlsx)
+library(readxl)
+library(skimr)
+
+a <- read_excel("C:/Users/ericl/Downloads/amostra_900_linhas.xlsx") %>%
+  mutate(cbo2 = substr(as.character(cboocupacao), 1, 2))
+
+a1994 <- a %>% filter(ano <= 1994) %>% group_by(cbo2) %>% skim()
+a1995 <- a %>% filter(ano == 1995) %>% group_by(cbo2) %>% skim()
+a2010 <- a %>% filter(ano >= 1996 & ano <= 2010) %>% group_by(cbo2) %>% skim()
+a2017 <- a %>% filter(ano >= 2011 & ano <= 2017) %>% group_by(cbo2) %>% skim()
+
+
+help(skim)

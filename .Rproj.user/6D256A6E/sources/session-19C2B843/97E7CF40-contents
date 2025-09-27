@@ -1,0 +1,868 @@
+library(corrplot)
+library(ggplot2)
+library(tidyr)
+library(tidyverse)
+library(dplyr)
+library(countrycode)
+library(reshape2)
+
+################# UNCTAD*100
+
+df[, 13:17] <- df[, 13:17] * 100
+
+
+
+
+
+################# developed
+
+df <- dadosprontos
+
+adv.eco <- c("Andorra", "Australia", "Austria", "Belgium", "Canada", "Croatia", "Cyprus", "Czech Republic",
+             "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hong Kong SAR", "Iceland",
+             "Ireland", "Israel", "Italy", "Japan", "Korea", "Latvia", "Lithuania", "Luxembourg", "Macao SAR",
+             "Malta", "The Netherlands", "New Zealand", "Norway", "Portugal", "Puerto Rico", "San Marino",
+             "Singapore", "Slovak Republic", "Slovenia", "Spain", "Sweden", "Switzerland", "Taiwan Province of China",
+             "United Kingdom", "United States")
+
+Advanced_Economies <- data.frame(country = adv.eco)
+
+Advanced_Economies <-  Advanced_Economies |>
+  mutate(country = countrycode(
+    Advanced_Economies$country,
+    'country.name',
+    'iso3c'))
+
+Advanced_Economies$developed <- 1
+
+dflero <- full_join(dflero, Advanced_Economies, by = c("country"))
+
+dflero$developed <- replace_na(dflero$developed, 0)
+
+df <-head(df, -5)
+
+
+
+
+################# incluindo invest e pop:
+
+newdf <- WEO[,c(2,5,38:46)]
+newdf <- melt(newdf,id=c('ISO', 'Subject Descriptor'))
+newdf <- newdf %>% select(variable, ISO, everything())
+colnames(newdf)[1] ="year"
+colnames(newdf)[2] ="country"
+colnames(newdf)[3] ="var"
+
+newdf <- newdf %>%
+  filter(str_detect(var, "Total investment|Population"))
+
+newdf$value <- as.numeric(newdf$value)
+
+newdf <- newdf %>% pivot_wider(names_from = "var", values_from = 'value')
+newdf <- newdf %>% select(year, country, everything())
+
+newdf$year <- as.numeric(as.character(newdf$year))
+df <- left_join(df, newdf, by = c('year', "country"))
+
+colnames(df)[19] ="invest"
+colnames(df)[20] ="pop"
+
+
+
+
+
+################# ITU
+
+df <- df %>%
+  replace_na(list(
+    rev_telec = 0,
+    rev_netw = 0))
+
+df$rev_telnet <- (df$rev_telec + df$rev_netw)/df$pop
+df <- df[, !(names(df) %in% c("rev_telec", "rev_netw", 'pop'))]
+
+df$rev_telnet <- ifelse(df$rev_telnet == 0, NA, df$rev_telnet)
+
+
+
+
+
+################# Pearson
+
+dfs <- df %>%
+  select(-country, -year )
+
+dfs_cor <- cor(dfs, method = "pearson", use='pairwise.complete.obs')
+
+col <- colorRampPalette(c("#BB4444", "#EE9988", "#FFFFFF", "#77AADD", "#4477AA"))
+
+corrplot(dfs_cor, method = "color", col = col(200),  
+         type = "upper", order = "hclust", 
+         addCoef.col = "black", # Add coefficient of correlation
+         tl.col = "black", tl.srt = 45, #Text label color and rotation
+)
+
+
+
+################# BoxPlot:
+
+# P/ valores de 0 a 100
+dfs <- df %>%
+  select(-gdp_pc, -rev_telnet, -country, -year)
+
+# P/ Unctad
+dfs <- df %>%
+  select(3:17)
+
+bplotdata <- gather(dfs, key = "Variable", value = "Value")
+
+ggplot(bplotdata, aes(x = Variable, y = Value)) +
+  geom_boxplot(fill = "bisque",color = "black", alpha = 0.3) +
+  ggtitle("Boxplots") +
+  ylab("Value") +
+  geom_jitter(aes(color = 'blue'), alpha=0.05) +
+  guides(color = FALSE) +
+  theme_minimal() +
+  geom_boxplot(fill = "lightblue", color = "blue")
+
+
+ggplot(bplotdata, aes(x = Variable, y = Value)) +
+  geom_boxplot(fill = "bisque",color = "black", alpha = 0.3) +
+  ggtitle("Boxplots") +
+  ylab("Value") +
+  geom_jitter(aes(color = 'blue'), alpha=0.15) +
+  guides(color = FALSE) +
+  theme_minimal()
+
+
+#### Descritivas
+
+resumo <- df %>%
+  group_by(developed) %>%
+  summarize(mean = mean(ict, na.rm = TRUE),
+            std_dev = sd(ict, na.rm = TRUE))
+
+summary_ict_country <- df %>%             
+  group_by(developed) %>%
+  summarize(count = n(), 
+            mean = mean(ict, na.rm = TRUE),
+            std_dev = sd(ict, na.rm = TRUE), 
+            min = min(ict, na.rm = TRUE), 
+            median = median(ict, na.rm=TRUE),
+            iqr = IQR(ict, na.rm = TRUE), 
+            max = max(ict, na.rm = TRUE))
+
+
+
+
+
+################# id:
+
+dflero <- dflero %>%
+  mutate(id = group_indices(., country))
+
+dflero <- dflero %>% select(id, year, country, everything())
+
+
+
+
+
+################# Resolvendo o problema do excesso de valores 0 em rnd:
+
+dados <- dados %>%
+  group_by(country) %>%
+  mutate(mean_rnd = mean(rnd[rnd != 0], na.rm = TRUE))
+
+dados$rnd[dados$rnd == 0] <- dados$mean_rnd[dados$rnd == 0]
+
+dados <- dados %>%
+  select(-mean_rnd)
+
+
+
+
+
+################# Resolvendo outliers:
+dados <- dadosfinais2
+library('psych')
+library(DescTools)
+dados <- dadosfinais2[,4:18]
+
+# Winsorizing     Funcionou bem para gov_exp, ind_va, gdp_growth, inflat, invest.
+dados$gov_exp <- Winsorize(dados$gov_exp, probs = c(0.01, 0.99), na.rm = TRUE)
+dados$ind_va <- Winsorize(dados$ind_va, probs = c(0.01, 0.99), na.rm = TRUE)
+dados$gdp_growth <- Winsorize(dados$gdp_growth, probs = c(0.01, 0.99), na.rm = TRUE)
+dados$inflat <- Winsorize(dados$inflat, probs = c(0.01, 0.99), na.rm = TRUE)
+dados$invest <- Winsorize(dados$invest, probs = c(0.01, 0.99), na.rm = TRUE)
+
+pairs.panels(dados)
+#!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+###parei aqui. Ainda falta resolver agr_va, gdp_pc, electr, ict e rnd
+#!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+dados2 <- dados
+
+dados2 %>%
+  group_by(country) %>%
+  replace(0, dados2$rnd, mean(dados2$rnd))
+
+replace_na <- sub_airline %>%
+  replace_na(list(
+    CarrierDelay = 0,
+    WeatherDelay = 0,
+    NASDelay = 0,
+    SecurityDelay = 0,
+    LateAircraftDelay = 0))
+
+
+
+# Transformação log              Ficou horroroso em electr
+dadosfinaisteste$log_electr <- log10(dadosfinais$gdp_pc)
+dadosteste <- dadosfinais
+
+# Normalização
+dadosteste$zscore_rnd <- scale(dadosteste$rnd)
+dadosteste$zscore_ict <- scale(dadosteste$ict)
+dadosteste$zscore_electr <- scale(dadosteste$electr)
+dadosteste$zscore_agr_va <- scale(dadosteste$agr_va)
+
+teste <- dadosteste[, 4:22]
+pairs.panels(teste)
+
+####################  PARA CHECAR DADOS FALTANTES  ####################
+df <- dadosnovos
+df <- head(df, -5)
+
+dfnv <- df[,-c(16,18)]
+dfnv <- melt(dfnv, id=c('country', 'year'))
+colnames(dfnv)[3] <- 'var'
+colnames(dfnv)[2] <- 'Ano'
+colnames(dfnv)[1] <- 'País'
+
+library(tidyr)
+library(tidyverse)
+library(janitor)
+
+dfnv[dfnv == ".."] <- NA
+
+nazero <- dfnv %>%
+  filter(is.na(value) | value == 0)
+
+
+repPaís <- aggregate(. ~ País, data = get_dupes(nazero, País)[,1:2], FUN = function(x) x[1])
+
+
+repAno <- aggregate(. ~ Ano, data = get_dupes(nazero, Ano)[,1:2], FUN = function(x) x[1])
+
+
+repVar <- aggregate(. ~ var, data = get_dupes(nazero, var)[,1:2], FUN = function(x) x[1])
+
+
+repTotal <- bind_rows(repAno %>% unite(repAno, dupe_count, Ano,  remove = TRUE, sep = ' repetições:  Ano '),
+                      repPaís %>% unite(repPaís, dupe_count, País ,  remove = TRUE, sep = '     - '),
+                      repVar %>% unite(repVar, dupe_count, var,  remove = TRUE, sep = '     - '))
+
+
+
+####################  PARA EXCLUIR DADOS RUINS   ####################
+
+
+varex <- repVar %>%
+  filter(dupe_count >= 4105)
+dfnv <- dfnv %>% filter(!(var %in% varex$var))
+
+
+paísex <- repPaís %>% 
+  filter(dupe_count >= 10)
+dfnv <- dfnv %>% filter(!(País %in% paísex$País))
+
+
+
+
+dfteste <- dfnv %>% pivot_wider(names_from = "var", values_from = 'value')
+dfteste <- dfteste %>% select(Ano, País, everything())
+
+
+propna <- sum(is.na(dfnv$value)) / nrow(dfnv)
+
+sum(is.na(dfnv$value)) / nrow(dfnv)
+
+dfnv <- dfnv %>% pivot_wider(names_from = "var", values_from = 'value')
+dfnv <- dfnv %>% select(Ano, País, everything())
+
+colnames(dfnv)[2] <- 'country'
+colnames(dfnv)[1] <- 'year'
+
+############################################# juntando os dataframes
+
+dfimpro <- df[,c(1,2,16)]
+dfpronto <- left_join(dfnv, dfimpro, by = c("country", 'year'))
+
+
+
+
+df <- dfbackup
+map(dfpronto, ~sum(is.na(.)))
+map(dadosnovos, ~sum(is.na(.)))
+
+
+
+
+
+
+
+################# 
+
+library('rio')
+
+setwd('C:/Users/ericl/Desktop/IC/Painel/DadosPainel')
+export(dadosfinais, file = 'dadosfinais2.xlsx')  # Final obrigatoriamente .xlsx
+
+
+
+
+################# Regressões em Painel:
+
+library('plm')
+
+colnames(dadosfinais2)[15] = "rnd"
+
+# Pooled OLS:
+modelOLS <- plm(ind_act ~ lag(skills, 2) + rnd + gdp_pc + lag(gov_exp, 1) + inflat + ac_fin + developed,
+             data = dfquatro, index = c('country', 'year'))
+summary(modelOLS)
+
+
+
+# Random Effects:
+modelRE <- plm(ict ~ lag(skills, 3) + rnd + inflat + ac_fin + developed,
+             data = dftf, index = c('country', 'year'), model = c('random'))
+summary(modelRE)      # Theta: Quanto mais próximo de um, mais aponta para efeitos fixos.
+
+
+
+# Fixed Effects (sem dummy):
+modelFE <- plm(ict ~ L3_skills + rnd + inflat + ac_fin + developed,
+               data = dftf, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+white_test <- ncvTest(modelFE)
+ok <- coeftest(modelFE, vcov = vcovHC(modelFE, method = 'arellano'))
+stargazer(ok)
+
+coeftest(modelFE, vcov = vcovHC(modelFE, type = 'HC0'))
+
+coeftest(modelFE, vcov = vcovHC(modelFE, type = 'HC3'), omega = NULL, sandwich = TRUE)
+
+
+
+modelFE <- plm(ind_act ~ lag(skills, 3)  + inflat + rnd,
+               data = dados, index = c('country', 'year'), model = c('within'))
+summary(modelFE)
+
+meatHC(modelFE, type = HC0, omega = NULL,)
+
+
+
+
+
+
+
+
+# Teste de Hausmann
+phtest(modelFE, modelRE) # Hausmann - Ordem importa: primeiro fixo, depois random. Ho = Efeitos Random > Efeitos Fixos
+
+
+install.packages('stargazer')
+library(stargazer)
+library(lmtest)
+library(car)
+
+# Teste de normalidade:
+shapiro.test(modelFE$residuals)  # Ho = Dados normais
+
+# Teste de colinearidade:
+car::vif(modelFE) # Se o valor for maior que 10, é porque há multicolinearidade na sua variável.
+
+# Teste de homocedasticidade 
+bptest(modelFE) # Ho = Dados Homocedásticos.
+
+# Teste de autocorrelação
+pbgtest(modelFE) # Ho = Ausência de autocorrelação entre os resíduos
+
+testreg <- plm(skills ~ agr_va + gdp_pc + rnd + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+
+
+
+
+
+
+
+library('rstatix')
+library('lmtest')
+library('ggubr')
+library('QuantPsyc')
+library('psych')
+library('scatterplot3d')
+library('ggplot2')
+if(!require(pacman)) install.packages('pacman') 
+library(pacman)
+library('ggplot2')
+
+pacman::p_load(dplyr,car,rstatix,lmtest,ggpubr, QuantPsyc, psych, scatterplot3d)
+
+
+
+
+
+
+
+
+
+
+modelFE <- plm(ind_act ~ inflat + electr + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+inflat + gov_exp + gdp_growth + electr + skills + invest + developed
+
+
+# Teste de normalidade:
+shapiro.test(modelFE$residuals)  # Ho = Dados normais
+
+# Teste de colinearidade:
+car::vif(modelFE) # Se o valor for maior que 10, é porque há multicolinearidade na sua variável.
+
+# Teste de homocedasticidade 
+bptest(modelFE) # Ho = Dados Homocedásticos.
+
+# Teste de autocorrelação
+pbgtest(modelFE) # Ho = Ausência de autocorrelação entre os resíduos
+
+
+
+
+
+
+
+dados_0 <- subset(dados, developed == 0)
+dados_1 <- subset(dados, developed == 1)
+
+
+
+
+
+# Fixed Effects (sem dummy):
+
+
+# 0
+modelFE <- plm(ict ~ inflat + ac_fin + rnd + lag(skills, 3),
+               data = dados_0, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+
+# 1
+modelFE <- plm(ict ~ inflat + ac_fin + rnd + lag(skills, 3),
+               data = dados_1, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+
+
+modelFE <- plm(ict ~ inflat + ac_fin*developed + rnd + lag(skills, 3),
+               data = dadosteste, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+dadosteste <- dados
+dadosteste$developed <- ifelse(dadosteste$developed == 1, 0, 1)
+
+
+glimpse(dados)
+
+
+
+modelFE <- plm(ict ~ rnd + gdp_pc + lag(skills, 4) + inflat,
+               data = dados, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+
+
+
+
+
+
+
+
+
+R> modelFE <- plm(ict ~ inflat + ac_fin + rnd + lag(skills, 3) + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+
+ict ~ inflat + ac_fin + rnd + lag(skills, 3) + developed
+ind_act ~ inflat +  rnd + lag(skills, 3)
+ind_act ~ lag(gov_exp, 1) + gdp_pc + inflat + rnd + lag(skills, 3)
+ict ~ gdp_pc + inflat + rnd + lag(skills, 4)
+
+
+
+ok <- coeftest(modelFE, vcov = vcovHC(modelFE, method = 'arellano'))
+stargazer(modelREa, modelFEa, type = 'text')
+
+coeftest(modelFE, vcov = vcovHC(modelFE, type = 'HC0'))
+
+coeftest(modelFE, vcov = vcovHAC(modelFE, type = 'HC3'), omega = NULL, sandwich = TRUE)
+
+meatHC(modelFE, type = HC0, omega = NULL,)
+
+
+coeftest(modelFE, vcov = vcovHC(modelFE), type = "HC1")
+
+confint(modelFE)
+
+vcov_model <- vcovSCC(modelFE, type = 'HC1')
+coeftest(modelFE, vcov = vcov_model)
+
+#Calcular os resíduos do modelFE
+residuals <- resid(modelFE)
+
+# Calcular a média dos resíduos para cada unidade individual
+mean_residuals <- tapply(residuals, modelFE, mean)
+
+# Criar uma matriz de covariância robusta aos erros agrupada por unidade
+n_obs <- table(modelFE$index)
+diag_var <- summary(modelFE)$sigma^2 / n_obs
+cluster_cov <- diag(diag_var)
+
+# Realizar o teste de hipótese para os coeficientes do modelFE
+coeftest(modelFE, vcov = cluster_cov)
+
+
+length(index(modelFE))
+
+
+
+
+
+
+
+
+
+
+# Calcular os resíduos do modelFE
+residuals <- residuals(modelFE)
+
+# Calcular a média dos resíduos para cada unidade individual
+mean_residuals <- tapply(residuals, as.factor(index(modelFE)), mean)
+
+# Calcular o número de observações para cada unidade individual
+n_obs <- table(index(modelFE))
+
+# Calcular a variância agrupada por unidade
+cluster_var <- mean_residuals^2
+
+# Criar uma matriz de covariância robusta aos erros agrupada por unidade
+cluster_cov <- diag(cluster_var / n_obs)
+
+# Realizar o teste de hipótese para os coeficientes do modelFE
+coeftest(modelFE, vcov = cluster_cov)
+
+
+
+
+
+# Calcular os resíduos do modelFE
+residuals <- residuals(modelFE)
+
+# Calcular a variância dos resíduos para cada unidade individual
+cluster_var <- tapply(residuals^2, as.factor(index(modelFE)), mean)
+
+# Calcular o número de observações para cada unidade individual
+n_obs <- table(index(modelFE))
+
+# Criar uma matriz de covariância robusta aos erros agrupada por unidade
+cluster_cov <- diag(cluster_var / n_obs)
+
+# Realizar o teste de hipótese para os coeficientes do modelFE
+coeftest(modelFE, vcov = cluster_cov)
+
+
+
+
+
+
+
+modelOLS <- plm(ict ~ inflat + ac_fin + rnd + lag(skills, 3) + developed,
+                data = dados, index = c('country', 'year'), model = c('between'))
+
+
+
+modelFE <- plm(ict ~ inflat + ac_fin + rnd + lag(skills, 3) + developed,
+                  data = dados, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+dados.pcse <- pcse(modelOLS, groupN = dados$country, groupT = dados$year)
+
+help(pcse)
+
+cluster_cov <- vcovHC(modelFE, type = "HC1", cluster = "group")
+
+# Realizar o teste de hipótese para os coeficientes do modelFE
+
+
+
+coeftest(modelFE, vcov = vcovCL(modelFE, cluster = NULL))
+help(vcovCL)
+
+
+
+
+cluster_cov <- vcovHC(modelFE, type = "HC1", cluster = "group")
+
+# Realizar o teste de hipótese para os coeficientes do modelo
+coeftest(model_fe_between, vcov = cluster_cov)
+
+
+
+
+
+
+
+
+modelFE <- plm(ict ~ skills + rnd + inflat + ac_fin + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+summary(modelFE)
+
+
+t(sapply(c('HC0', 'HC1', 'HC2', 'HC3', 'HC4'), function(x) sqrt(diag(vcov(modelFE, type = x)))))
+SE1 <- sqrt(diag(vcov(modelFE, type = 'HC0')))
+SE1
+
+cov2cor(vcov(modelFE, type = 'HC0'))
+coeftest(modelFE, vcov = vcov(modelFE, type = 'HC0'))
+
+
+
+t(sapply(c('HC0', 'HC1', 'HC2', 'HC3', 'HC4'), function(x) sqrt(diag(vcov(modelFE, type = x, cluster = 'time')))))
+SE3 <- sqrt(diag(vcov(modelFE, type = 'HC0', cluster = 'time')))
+SE3
+
+cov2cor(vcov(modelFE, type = 'HC0', cluster = 'time'))
+
+t(sapply(c('CR0', 'CR1', 'CR2', 'CR3', 'CR1S', 'CR1p'), function(x) sqrt(diag(vcovCR(modelFE, dados$country, type = x)))))
+
+help(vcovCR)
+??vcovCR
+
+
+install.packages('clubSandwich')
+library('clubSandwich')
+
+
+plmtest(modelFE, type=c('bp'))
+
+
+
+coeftest(model_fit, vcov = vcovHC(model_fit, type = 'HC4'))
+
+
+
+
+# Clustering Standar Errors in Panel Data Analysis - Honorata Bogusz
+# Testar outros métodos:
+t(sapply(c('HC0', 'HC1', 'HC2', 'HC3', 'HC4'), function(x) sqrt(diag(vcov(modelFE, type = x)))))
+SE1 <- sqrt(diag(vcov(modelFE, type = 'HC0')))
+SE1
+
+
+
+cov_matrix <- vcovHC(modelFE, method = "arellano", cluster = "group")
+
+
+
+
+
+
+############################################## 11/03/24 ###############################
+
+library(MASS)
+modelFErobusto <- rlm(ind_act ~ inflat + electr + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+
+help(rlm)
+modelo_robusto <- rlm(y ~ x1 + x2, data = seus_dados)
+
+
+
+
+
+modelFE <- plm(ict ~ lag(skills, 3) + rnd + inflat + ac_fin + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+modelRE <- plm(ict ~ lag(skills, 3) + rnd + inflat + ac_fin + developed,
+               data = dados, index = c('country', 'year'), model = c('random'))
+
+coeftest(modelFE, vcovHC)
+
+coeftest(modelFE, vcovHC)
+
+
+
+regtest <- plm(ind_act ~ lag(skills, 2) + rnd + gdp_pc + lag(gov_exp, 1) + inflat + ac_fin + developed,
+               data = dados, index = c('country', 'year'), model = c('between'))
+summary(regtest)
+
+
+
+
+residuals <- resid(modelFE)
+robust_cov <- sandwich::vcovHC(modelFE, type = "HC1", cluster = "group")
+
+
+
+
+#### Método bootstrap (GPT): ######################
+
+# Definir a função para calcular os coeficientes do modelo de efeitos fixos "between"
+coef_between <- function(dados) {
+  modelBE <- plm(ict ~ lag(skills, 3) + rnd + inflat + ac_fin + developed, 
+                 data = dados, index = c('country', 'year'), model = c("between"))
+  return(coef(modelBE))
+}
+
+# Realizar bootstrap
+set.seed(123)  # Definir uma semente para reprodutibilidade
+num_bootstrap <- 1000  # Número de iterações bootstrap
+bootstrap_results <- t(sapply(1:num_bootstrap, function(i) {
+  sampled_data <- dados[sample(nrow(dados), replace = TRUE), ]
+  coef_between(sampled_data)
+}))
+
+# Calcular os erros padrão robustos dos coeficientes
+robust_se <- apply(bootstrap_results, 2, sd)
+
+# Exibir os coeficientes e seus erros padrão robustos
+coef_estimates <- colMeans(bootstrap_results)
+coef_summary <- cbind(coef_estimates, robust_se)
+colnames(coef_summary) <- c("Coeficientes", "Erro Padrão Robusto")
+print(coef_summary)
+
+summary(modelFE)
+
+
+################### Calculando r2 e intervalos de confiança (GPT) ######
+
+# Definir o nível de confiança
+conf_level <- 0.95
+
+# Calcular os quantis da distribuição bootstrap para o nível de confiança especificado
+quantiles <- quantile(bootstrap_results, c((1 - conf_level) / 2, 1 - (1 - conf_level) / 2), 2)
+
+# Exibir os coeficientes, seus erros padrão robustos e intervalos de confiança
+coef_summary <- data.frame(Coeficientes = coef_estimates, 
+                           `Erro Padrão Robusto` = robust_se, 
+                           `Limite Inferior CI` = quantiles[1, ],
+                           `Limite Superior CI` = quantiles[2, ])
+
+# Exibir o resumo
+print(coef_summary)
+
+
+
+
+
+
+
+
+
+
+
+
+#### Teste pessoal bootstrap:
+
+library('car')
+fit_b <- Boot(modelFE, R = 5000)
+summary(fit_b)
+
+
+
+
+
+res <- residuals(modelFE)
+res_c <- crossprod(res)
+cov_rob <- res_c/length(res)
+modelFErobusto <- plm(ict ~ lag(skills, 3) + rnd + inflat + ac_fin + developed,
+                      data = dados, index = c('country', 'year'), model = 'between',
+                      vcov = cov_rob)
+summary(modelFErobusto)
+summary(modelFE)
+
+
+library(nlme)
+model_gls <- gls(ict ~ skills + rnd + inflat + ac_fin + developed, 
+                 data = dadostesao,
+                 weights = varIdent(form = ~1 | country),
+                 correlation = corAR1(form = ~year | country))
+
+summary(model_gls)
+
+
+
+
+
+
+
+map(dadostesao, ~sum(is.na(.)))
+
+
+summary(modelFE)
+
+
+
+
+
+dadost <- melt(dados,id=c('country', 'year'))
+
+library(tidyr)
+library(tidyverse)
+nazero <- dadost %>%
+  filter(is.na(value) | value == 0)
+
+
+library(janitor)
+repinf <- get_dupes(nazero, variable, country)
+print(repinf)
+
+
+dadostesao <- dados[!(dados$country %in% c('ARG', 'YEM', 'DZA', 'BLZ')), ]
+
+
+
+reppais <- get_dupes(dadoslag, year)
+
+
+
+dadoslag <- dadostesao %>%
+  group_by(country) %>%
+  mutate(skills_lag3 = lag(skills, 3))
+
+dadoslag <- dadoslag %>%
+  group_by(country) %>%
+  filter(row_number() > 3)
+
+model_glslag <- gls(ict ~ skills_lag3 + rnd + inflat + ac_fin + developed, 
+                 data = dadoslag,
+                 weights = varIdent(form = ~1 | country),
+                 correlation = corAR1(form = ~year | country))
+summary(model_glslag)
+
+
+summary(modelFE)
+bptest(modelFE, ~ * + I(B^2) + I(C^2), data = dataset)
+library(whitestrap)

@@ -1,0 +1,4 @@
+"0","knitr::opts_chunk$set(echo = TRUE)"
+"0","options(xfun.attr_warning = FALSE)"
+"0","suppressPackageStartupMessages(library(xfun))"
+"2","Aviso: pacote ‘xfun’ foi compilado no R versão 4.4.3"

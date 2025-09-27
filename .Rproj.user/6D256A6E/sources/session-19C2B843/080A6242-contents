@@ -1,0 +1,245 @@
+---
+title: "Análise Descritiva"
+author: "Eric Loures"
+date: '`r format(Sys.time(), "%d/%m/%Y, %H:%M")`'
+encoding: UTF-8
+output: 
+  prettydoc::html_pretty:
+    theme: leonids
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+options(xfun.attr_warning = FALSE)
+suppressPackageStartupMessages(library(xfun))
+
+```
+
+```{r bibliotecas, include=FALSE}
+
+# Transformação
+library(readxl)
+library(dplyr)
+library(tidyr)
+
+# Tabela
+library(reactable)
+library(skimr)
+
+# Gráfico
+library(paletteer)
+library(plotly)
+library(ggplot2)
+library(shiny)
+
+```
+
+
+```{r nome, include=FALSE}
+banco <- c("C:/Users/ericl/Downloads/6-dimensions-for-website-2015-08-16.xls")
+nome <- basename(banco)
+
+dados <- read_excel(banco) # Aqui, tranforme o banco.
+#dadoslong <- dados # Aqui, deixe o banco em long
+
+var_numericas <- dados %>% select(where(is.numeric)) %>% names()
+var_categoricas <- dados %>% select(where(is.factor) | where(is.character)) %>% names()
+
+```   
+
+``` {r info, include=FALSE}
+
+################################################ MUDAR INFORMAÇÕES PARA CADA RELATÓRIO!!!!
+fonte <- c('Hofstede Insights')    # Fonte dos dados
+var_labels <- c(  # Nomes que aparecerão no gráfico
+  "pdi" = "Distância do Poder",
+  "idv" = "Individualismo",
+  "mas" = "Masculinidade", 
+  "uai" = "Aversão à Incerteza"
+)
+
+
+```
+# Introdução
+
+O seguinte relatório analisa o banco de dados intitulado "`r nome`".
+
+O dataset possui `r nrow(dados)` observações e `r ncol(dados)` colunas. As variáveis numéricas são: `r var_numericas`. As variáveis categóricas são: `r var_categoricas`.
+
+# Tabela de dados
+
+```{r dados, echo=FALSE}
+num_cols <- names(dados)[sapply(dados, is.numeric)]
+reactable(
+  dados,
+  columns = setNames(
+    lapply(num_cols, function(x) colDef(format = colFormat(digits = 3))),
+    num_cols
+  )
+)
+```
+
+# Tabela de frequência das variáveis numéricas
+
+```{r freq, echo=FALSE, warning=FALSE}
+numdata <- dados %>%
+  select(where(is.numeric))
+
+tab <- numdata %>%
+  skim() %>%
+  select(
+    Variavel = skim_variable,
+    Histograma = numeric.hist,
+    `NA` = n_missing,
+    `% Completude` = complete_rate,
+    Media = numeric.mean,
+    SD = numeric.sd,
+    Min = numeric.p0,
+    Max = numeric.p100,
+    Mediana = numeric.p50
+  ) %>%
+  mutate(across(where(is.numeric), round, 3))
+
+reactable(tab)
+```
+
+# Histogramas
+
+Fonte dos dados: _"`r fonte`"_
+
+``` {r hist, echo=FALSE, warning=FALSE}
+
+plot_histograms <- function(data, var_labels = NULL, bins = 30, ncol = 3, palette = "vangogh::CafeDeNuit") {
+  
+  df_long <- data %>%
+    select(where(is.numeric)) %>%
+    pivot_longer(cols = everything(), names_to = "variavel", values_to = "valor")
+  
+  if (!is.null(var_labels)) {
+    df_long <- df_long %>%
+      mutate(var_label = recode(variavel, !!!var_labels))
+  } else {
+    df_long <- df_long %>%
+      mutate(var_label = variavel)
+  }
+  
+  df_long <- df_long %>%
+  mutate(
+    variavel = enc2utf8(variavel),
+    var_label = enc2utf8(var_label)
+  )
+  
+  p <- ggplot(df_long, aes(x = valor, fill = var_label)) +
+    geom_histogram(bins = bins, alpha = 0.7, color = "black") +
+    facet_wrap(~var_label, scales = "free", ncol = ncol) +
+    scale_fill_paletteer_d(palette, name = "Variáveis") +
+    labs(x = "Valores", y = "Frequência") +   # removi o title daqui
+    theme_minimal(base_family = "Times New Roman") +
+    theme(
+      axis.title = element_text(size = 16),
+      axis.text = element_text(size = 13),
+      strip.text = element_text(size = 20, face = "bold", hjust = 0.5),
+      legend.position = "none",
+      panel.grid.major = element_line(color = "grey90"),
+      panel.grid.minor = element_blank(),
+      plot.margin = margin(20, 20, 20, 20)
+    )
+  
+  ggplotly(p, tooltip = "count")
+}
+
+
+render_histogram_tabs <- function(data, var_labels) {
+  
+  tabs <- lapply(names(var_labels), function(v) {
+    tabPanel(
+      var_labels[[v]],
+      plot_histograms(data %>% select(all_of(v)), var_labels = var_labels)
+    )
+  })
+  
+  do.call(navlistPanel, c(tabs, list(widths = c(2, 10))))
+}
+
+render_histogram_tabs(dados, var_labels)
+
+```
+
+# BoxPlots
+
+``` {r boxplot, echo=FALSE, warning=FALSE}
+
+plot_boxplots <- function(data, var_labels = NULL, palette = "vangogh::CafeDeNuit") {
+  
+  # Transformação long
+  df_long <- data %>%
+    select(where(is.numeric)) %>%
+    pivot_longer(cols = everything(), names_to = "variavel", values_to = "valor")
+  
+  # Adiciona labels se fornecidos
+  if (!is.null(var_labels)) {
+    df_long <- df_long %>%
+      mutate(var_label = factor(variavel, levels = names(var_labels), labels = var_labels))
+  } else {
+    df_long <- df_long %>%
+      mutate(var_label = variavel)
+  }
+  
+  df_long <- df_long %>%
+    mutate(
+      variavel = enc2utf8(variavel),
+      var_label = enc2utf8(var_label)
+    )
+  
+  # Plot
+  p <- ggplot(df_long, aes(x = var_label, y = valor, fill = var_label)) +
+    geom_boxplot(alpha = 0.7, color = "black", width = 0.5, outlier.shape = NA) +
+    geom_jitter(
+      aes(text = paste0(
+        "Variável: ", var_label, "<br>",
+        "Valor: ", scales::number(valor, accuracy = 0.1)
+      )),
+      color = "darkgreen", width = 0.15, alpha = 0.4, size = 2.25, show.legend = FALSE
+    ) +
+    labs(x = NULL, y = "Valores") +
+    scale_fill_paletteer_d(palette, name = "Variáveis") +
+    theme_minimal(base_family = "Times New Roman") +
+    theme(
+      axis.title.y = element_text(size = 18, margin = margin(r = 10)),
+      axis.text.x = element_text(size = 13, angle = 0, hjust = 0.5, vjust = 0.5),
+      axis.text.y = element_text(size = 15),
+      legend.position = "none",
+      panel.grid.major = element_line(color = "grey90"),
+      panel.grid.minor = element_blank(),
+      plot.margin = margin(20, 20, 20, 20)
+    ) +
+    scale_y_continuous(labels = scales::number_format(accuracy = 1))
+  
+  ggplotly(p, tooltip = "text")
+}
+
+
+render_boxplot_tabs <- function(data, var_labels) {
+  
+  tabs <- lapply(names(var_labels), function(v) {
+    tabPanel(
+      var_labels[[v]],
+      plot_boxplots(data %>% select(all_of(v)), var_labels = var_labels)
+    )
+  })
+  
+  do.call(navlistPanel, c(tabs, list(widths = c(2, 10))))
+}
+
+# Exemplo de uso:
+render_boxplot_tabs(dados, var_labels)
+
+
+
+
+
+
+
+
+```
+
