@@ -1,0 +1,48 @@
+---
+title: "Integração Python + R no Quarto"
+format: html
+jupyter: python3
+---
+
+## 🐍 Parte 1 — Inserção e preparação de dados em Python
+
+```{r}
+
+library(reticulate)
+
+
+```
+
+
+```{python}
+
+# Simulando um banco importado de upload, API, etc.
+df = pd.DataFrame({
+    "Ano": [2020, 2021, 2022, 2023],
+    "Preço_Leite": [1.25, 1.45, 1.80, 2.10],
+    "Produção": [100, 110, 95, 105]
+})
+
+# Mostra o dataframe
+print(df)
+```
+
+```{python}
+
+from quarto import r
+r.df_r = df
+```
+
+``` {r}
+
+library(ggplot2)
+library(dplyr)
+
+df_r %>%
+  ggplot(aes(x = Ano, y = Preço_Leite)) +
+  geom_line(color = "#C70039", size = 1.2) +
+  geom_point(size = 3) +
+  theme_minimal(base_size = 14) +
+  labs(title = "Preço do leite ao longo dos anos", y = "Preço (R$)", x = "Ano")
+```
+

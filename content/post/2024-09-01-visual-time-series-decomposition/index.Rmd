@@ -1,0 +1,185 @@
+---
+title: Visual time series decomposition
+author: Eric
+date: '2024-09-01'
+slug: visual-time-series-decomposition
+categories:
+  - R
+tags:
+  - R Markdown
+  - Time Series
+  - Visualization
+---
+
+# Introdução
+
+Na EMBRAPA, foi-me pedido a construção de gráficos de decomposição aditiva de séries temporais em R para dois bancos de dados específicos. Uma vez tendo os resultados em mãos, notei a possibilidade de realizar um código geral para qualquer banco de dados.
+
+# Falta
+## Identificar data automaticamente
+## Alocação de banco por csv arrastavel
+## Usuario escolher manualmente qual grafico e de qual tipo
+
+``` {r library, include=FALSE}
+
+library(readxl)
+library(dplyr)
+library(zoo)
+library(tidyr)
+library(ggplot2)
+library(stringr)
+library(scales)
+library(patchwork)
+library(corrplot)
+
+```
+
+
+### Transformar em csv arrastável que identifica formato da data
+``` {r data, include=FALSE}
+
+dfb <- read_excel("C:/Users/ericl/Downloads/Bancão (1).xlsx", sheet = "Importação R deflat")
+df <- dfb |> select(-1) # Se a primeira coluna for data
+
+df <- df |> select(`UHT RS`, `UHT BR`, `CONSELEITE RS`, `LPF RS`, `LPF BR`, `CONSELEITE SC`, `Muçarela RS`, `Muçarela BR`,
+                    `CONSELEITE PR`, `Preço ao produtor RS`, `Preço ao produtor BR`)
+
+df <- df |> mutate(across(everything(), ~na.approx(., rule = 2)))
+
+info <- list(dados = df, 
+             ano_início = 2008, # Ano de início
+             período_início = 1, # Ex: período_início p/ primeiro mês do ano: período_início = 1.
+             ano_final = 2024, # Ano final
+             período_final = 8, # Tipo período inicial, só que indica o último mês
+             freq_período = 12) # Ex: freq_período p/ período = mês: freq_período = 12.
+
+
+
+```
+
+
+``` {r serietemporal, include=FALSE}
+
+Decompor <- function(dados, ano_início, período_início, ano_final, período_final, freq_período) {
+  resultados <- list()
+  for (i in colnames(dados)) {
+    ts_data <- ts(dados[[i]], start = c(ano_início, período_início), end = c(ano_final, período_final), frequency = freq_período)
+    decomp <- decompose(ts_data, type = "additive")
+    resultados[[i]] <- decomp
+  }
+  return(resultados)
+}
+
+decomp <- Decompor(info$dados,
+                   info$ano_início, 
+                   info$período_início, 
+                   info$ano_final, 
+                   info$período_final, 
+                   info$freq_período)
+
+for (i in names(decomp)) {
+  trend_values <- decomp[[i]]$trend
+  first_non_na_index <- which(!is.na(trend_values))[1]
+  first_non_na_value <- trend_values[first_non_na_index]
+  trend_index <- rep(NA, length(trend_values))
+  trend_index[first_non_na_index] <- 100
+  
+  for (j in (first_non_na_index + 1):length(trend_values)) {
+    if (!is.na(trend_values[j])) {
+      trend_index[j] <- ((abs(trend_values[j]) /abs(first_non_na_value))*100)
+    }
+  }
+  
+  decomp[[i]]$trend_index <- trend_index
+}
+rm(info, Decompor, i, j, trend_index, trend_values, first_non_na_index, first_non_na_value)
+
+```
+
+# Decomposições separadas
+
+``` {r graficoseparado, echo=FALSE, warning=FALSE, out.width="100%", fig.align="center"}
+
+GráficoSeparado <- function(decomp_list, colunas, componente = c("random", 
+                                                                 "trend", 
+                                                                 'trend_index', 
+                                                                 "seasonal", 
+                                                                 "trend+seasonal")) {
+  componente <- match.arg(componente)
+  df_componente <- data.frame(time = time(decomp_list[[1]]$x))
+  
+  if (componente == "trend+seasonal") {
+    for (name in names(decomp_list)) {
+      df_componente[[paste0(name, "_trend")]] <- decomp_list[[name]]$trend_index
+      df_componente[[paste0(name, "_seasonal")]] <- decomp_list[[name]]$seasonal
+    }
+    
+    df_long <- gather(df_componente, key = "Series", value = "Componente", -time)
+    
+    df_long$Type <- ifelse(str_detect(df_long$Series, "trend"), "Tendência", "Sazonalidade")
+    df_long$Series <- str_remove(df_long$Series, "_trend|_seasonal")
+    
+    # Ordenar a coluna Series
+    df_long$Series <- factor(df_long$Series, levels = unique(df_long$Series))
+    
+    colors <- c("Tendência" = "#6D8325FF", "Sazonalidade" = "#E5AD4FFF")
+    titulo <- "Componentes de Tendência e Sazonais das Séries Temporais"
+    aes_params <- aes(x = time, y = Componente, color = Type)
+    
+  } else {
+    for (name in names(decomp_list)) {
+      df_componente[[name]] <- decomp_list[[name]][[componente]]
+    }
+    
+    df_long <- gather(df_componente, key = "Series", value = "Componente", -time)
+    df_long$Type <- componente
+    df_long$Type <- recode(df_long$Type,
+                           "trend" = "Tendência",
+                           "trend_index" = "Tendência",
+                           "seasonal" = "Sazonalidade",
+                           "random" = "Resíduo")
+    
+    # Ordenar a coluna Series
+    df_long$Series <- factor(df_long$Series, levels = unique(df_long$Series))
+    
+    colors <- switch(componente,
+                     trend = "#6D8325FF", 
+                     trend_index = "#6D8325FF",
+                     seasonal = "#E5AD4FFF",
+                     random = '#BD5630FF')
+    titulo <- switch(componente,
+                     trend_index = 'Componentes de Tendência das Séries Temporais (Índice)',
+                     random = "Componentes Aleatórios das Séries Temporais",
+                     trend = "Componentes de Tendência das Séries Temporais",
+                     seasonal = "Componentes Sazonais das Séries Temporais")
+    aes_params <- aes(x = time, y = Componente, color = Type)
+  }
+  
+  time_breaks <- seq(min(df_long$time), max(df_long$time), length.out = 6)
+  
+  ggplot(df_long, aes_params) +
+    geom_line(size = 1.2) +
+    facet_wrap(~ Series, scales = "free_y", ncol = colunas) +
+    scale_color_manual(values = colors) +
+    scale_x_continuous(breaks = time_breaks, labels = scales::number_format(accuracy = 0.1)) +
+    theme_minimal(base_size = 14) + 
+    labs(title = titulo, 
+         subtitle = "Decomposição Aditiva",
+         x = "Tempo", 
+         y = "",
+         color = "Componente") +
+    theme(
+      plot.title = element_text(hjust = 0.5, face = "bold", size = 18),
+      plot.subtitle = element_text(hjust = 0.5, size = 14),
+      strip.background = element_rect(fill = "#D6CFB7FF", color = "gray", size = 0.5),
+      strip.text = element_text(color = "black", face = "bold"),
+      legend.position = "bottom",
+      panel.grid.major = element_line(color = "gray80"),
+      panel.grid.minor = element_blank(),
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      plot.margin = unit(c(1, 1, 2, 1), "cm"),
+      panel.spacing = unit(1.5, "lines")
+    )
+}
+GráficoSeparado(decomp, 1, 'random')
+```
